@@ -5,24 +5,27 @@ const { qrHandler } = require("./functions/qrHandler");
 
 const config = getDefaultConfig(__dirname);
 
-if (process.env.EXPO_PUBLIC_ALTOQUE_METRO_API === "1") {
+let metroAuth;
+function getMetroAuth() {
+  if (metroAuth) return metroAuth;
   const requireFunctions = createRequire(resolve(__dirname, "functions/package.json"));
   const { initializeApp } = requireFunctions("firebase-admin/app");
   const { getAuth } = requireFunctions("firebase-admin/auth");
-  const admin = getAuth(initializeApp({ projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || "al-toque-808de" }, "metro-qr"));
-  const enhance = config.server.enhanceMiddleware;
-
-  config.server.enhanceMiddleware = (middleware, server) => {
-    const fallback = enhance ? enhance(middleware, server) : middleware;
-    return (req, res, next) => {
-      if (req.url?.split("?")[0] !== "/altoque-api/qr/validate") return fallback(req, res, next);
-      validateQr(req, res, admin).catch((error) => {
-        console.error("Error en la validación QR de Metro", error.code);
-        if (!res.headersSent) writeJson(res, 500, { code: "server_error" });
-      });
-    };
-  };
+  metroAuth = getAuth(initializeApp({ projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || "al-toque-808de" }, "metro-qr"));
+  return metroAuth;
 }
+
+const enhance = config.server.enhanceMiddleware;
+config.server.enhanceMiddleware = (middleware, server) => {
+  const fallback = enhance ? enhance(middleware, server) : middleware;
+  return (req, res, next) => {
+    if (req.url?.split("?")[0] !== "/altoque-api/qr/validate") return fallback(req, res, next);
+    validateQr(req, res).catch((error) => {
+      console.error("Error en la validación QR de Metro", error.code);
+      if (!res.headersSent) writeJson(res, 500, { code: "server_error" });
+    });
+  };
+};
 
 function writeJson(res, status, body) {
   res.statusCode = status;
@@ -30,7 +33,7 @@ function writeJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function validateQr(req, res, admin) {
+async function validateQr(req, res) {
   let body;
   if (req.method === "POST") {
     const chunks = [];
@@ -57,7 +60,7 @@ async function validateQr(req, res, admin) {
     json(payload) { writeJson(res, res.statusCode, payload); },
   };
   await qrHandler({ method: req.method, path: "/qr/validate", body, get: (name) => req.headers[name.toLowerCase()] },
-    response, (token) => admin.verifyIdToken(token), console.error);
+    response, (token) => getMetroAuth().verifyIdToken(token), console.error);
 }
 
 module.exports = config;

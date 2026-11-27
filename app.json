@@ -28,6 +28,11 @@
       "expo-font",
       ["expo-status-bar", { "style": "dark" }],
       "expo-secure-store",
+      ["expo-location", {
+        "locationWhenInUsePermission": "Al Toque usa tu ubicación para mostrar los locales de comida rápida más cercanos.",
+        "locationAlwaysPermission": false,
+        "locationAlwaysAndWhenInUsePermission": false
+      }],
       ["expo-camera", { "cameraPermission": "Al Toque usa la cámara para escanear QR y fotografiar comprobantes.", "recordAudioAndroid": false, "microphonePermission": false }],
       ["expo-notifications", { "defaultChannel": "movements" }]
     ]

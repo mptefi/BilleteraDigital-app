@@ -11,6 +11,7 @@ export const movementChannel = "movements";
 const isExpoGo = isRunningInExpoGo();
 const usesCustomAndroidChannels = Platform.OS === "android" && !isExpoGo;
 const usesAndroidRuntimePermission = isExpoGo && Platform.OS === "android" && Platform.Version >= 33;
+let canRequestHostPermission;
 const reminderKey = (uid) => `${storageKeys.movementReminder}/${uid}`;
 const notificationPreferenceKey = (uid) => `${storageKeys.notificationPreference}/${uid}`;
 let reminderWork = Promise.resolve();
@@ -47,17 +48,28 @@ function normalizeReminderPermission(permission) {
 }
 
 export async function readReminderPermission() {
-  const permission = normalizeReminderPermission(await Notifications.getPermissionsAsync());
-  if (!usesAndroidRuntimePermission) return permission;
+  if (!usesAndroidRuntimePermission) {
+    return normalizeReminderPermission(await Notifications.getPermissionsAsync());
+  }
 
-  // Confirm the host app's permission without treating Expo Go's saved denial as a system block.
   const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-  return { granted, status: granted ? "granted" : "undetermined" };
+  if (granted) canRequestHostPermission = undefined;
+  return {
+    granted,
+    status: granted ? "granted" : canRequestHostPermission === undefined ? "undetermined" : "denied",
+    canAskAgain: granted ? true : canRequestHostPermission,
+  };
 }
 
 export async function requestReminderPermission() {
   const existing = await readReminderPermission();
   if (existing.granted || existing.canAskAgain === false) return existing;
+
+  if (usesAndroidRuntimePermission) {
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    canRequestHostPermission = result !== PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+    return readReminderPermission();
+  }
 
   await prepareChannel();
   return normalizeReminderPermission(await Notifications.requestPermissionsAsync({

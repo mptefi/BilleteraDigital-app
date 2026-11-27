@@ -37,7 +37,7 @@ async function main() {
   }, {
     __DEV__: true,
     process: { env: metroOrigin
-      ? { EXPO_PUBLIC_ALTOQUE_METRO_API: "1" }
+      ? {}
       : { EXPO_PUBLIC_ALTOQUE_API_URL: endpoint.replace(/\/qr\/validate$/, "") },
     },
   });

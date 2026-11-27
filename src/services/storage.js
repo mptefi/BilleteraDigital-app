@@ -6,6 +6,7 @@ const STORAGE_KEYS = {
   transactions: "@altoque/transactions",
   simulatedPayments: "@altoque/simulated-payments",
   offers: "@altoque/offers",
+  permissionsIntro: "@altoque/permissions-intro",
   permissionReturn: "@altoque/notification-return",
   notificationPreference: "@altoque/notification-preference",
   shakeHistory: "@altoque/shake-history",

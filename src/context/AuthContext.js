@@ -23,7 +23,7 @@ import {
 } from "../services/storage";
 
 const AuthContext = createContext();
-const resumableScreens = new Set(["QR", "RECEIPT", "REMINDERS", "HISTORY", "PROFILE"]);
+const resumableScreens = new Set(["QR", "RECEIPT", "REMINDERS", "HISTORY", "PROFILE", "PROMOS"]);
 const permissionReturnDuration = 5 * 60_000;
 
 export function screenAfterPin(screen) {
@@ -84,6 +84,14 @@ export const AuthProvider = ({ children }) => {
     : baseTransactions, [baseTransactions, accountSimulations]);
   const balance = useMemo(() => getSimulatedBalanceCents(accountSimulations ?? []) / 100, [accountSimulations]);
   const [isStorageReady, setIsStorageReady] = useState(false);
+  const [permissionsIntroUid, setPermissionsIntroUid] = useState(null);
+  const showPermissionsIntro = !!user && permissionsIntroUid === user.uid;
+  const finishPermissionsIntro = useCallback(() => {
+    const uid = user?.uid;
+    if (!uid || auth.currentUser?.uid !== uid) return;
+    setStoredJson(`${storageKeys.permissionsIntro}/${uid}`, true);
+    setPermissionsIntroUid((pendingUid) => pendingUid === uid ? null : pendingUid);
+  }, [user?.uid]);
   const pinLock = usePinLock(user);
   const { lockSession, allowPinSetupAfterRegistration } = pinLock;
   const observedUid = useRef(undefined);
@@ -143,12 +151,13 @@ export const AuthProvider = ({ children }) => {
     if (!user?.uid) return;
     const hydrateStoredSession = async () => {
       const returnKey = `${storageKeys.permissionReturn}/${user.uid}`;
-      const [storedShowBalance, storedTransactions, storedSimulations, savedReturn] =
+      const [storedShowBalance, storedTransactions, storedSimulations, savedReturn, permissionsIntroSeen] =
         await Promise.all([
           getStoredJson(`${storageKeys.showBalance}/${user.uid}`, null),
           getStoredJson(`${storageKeys.transactions}/${user.uid}`, null),
           loadSimulatedPayments(user.uid).catch(() => []),
           getStoredJson(returnKey),
+          getStoredJson(`${storageKeys.permissionsIntro}/${user.uid}`, false),
         ]);
       if (!active) return;
 
@@ -160,6 +169,7 @@ export const AuthProvider = ({ children }) => {
         setTransactions(storedTransactions);
       }
       setSimulationHistory({ uid: user.uid, payments: storedSimulations });
+      setPermissionsIntroUid(permissionsIntroSeen === true ? null : user.uid);
       if (savedReturn != null) {
         removeStoredValue(returnKey);
         const resume = typeof savedReturn === "number"
@@ -272,6 +282,7 @@ export const AuthProvider = ({ children }) => {
       resetPassword: requestPasswordReset,
       setCurrentScreen,
       rememberPermissionScreen,
+      showPermissionsIntro, finishPermissionsIntro,
       ...pinLock,
       userEmail,
       setUserEmail,
@@ -291,6 +302,7 @@ export const AuthProvider = ({ children }) => {
     [
       currentScreen,
       rememberPermissionScreen,
+      showPermissionsIntro, finishPermissionsIntro,
       user, loading, login, register, logout, profileNotice,
       pinLock,
       userEmail,

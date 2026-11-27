@@ -11,7 +11,7 @@ const { notificationActivity } = load("src/services/notificationActivity.js");
 const userA = { uid: "A", email: "ana@example.com", displayName: "Ana" };
 const userB = { uid: "B", email: "bea@example.com", displayName: "Bea" };
 
-async function harness(initialUser = null, saved = new Map(), secureSaved = new Map()) {
+async function harness(initialUser = null, saved = new Map(), secureSaved = new Map(), permissionsIntroSeen = true) {
   const auth = { currentUser: initialUser };
   const calls = { writes: [], login: [], register: [], notices: [] };
   let observer;
@@ -48,8 +48,11 @@ async function harness(initialUser = null, saved = new Map(), secureSaved = new 
     },
   };
   const storage = {
-    storageKeys: { userPin: "pin", showBalance: "balance", transactions: "transactions", simulatedPayments: "simulations", permissionReturn: "notification-return" },
-    getStoredJson: async (key, fallback) => saved.has(key) ? saved.get(key) : fallback,
+    storageKeys: { userPin: "pin", showBalance: "balance", transactions: "transactions", simulatedPayments: "simulations", permissionReturn: "notification-return", permissionsIntro: "permissions-intro" },
+    getStoredJson: async (key, fallback) => {
+      if (saved.has(key)) return saved.get(key);
+      return key.startsWith("permissions-intro/") ? permissionsIntroSeen : fallback;
+    },
     setStoredJson: async (key, value) => { calls.writes.push([key, value]); saved.set(key, value); return true; },
     removeStoredValue: async (key) => { saved.delete(key); },
   };
@@ -87,9 +90,9 @@ async function harness(initialUser = null, saved = new Map(), secureSaved = new 
     "../services/reminders": { sendActivityNotification: async (uid, activity) => { calls.notices.push([uid, activity]); } },
     "./usePinLock": pinLock,
   });
-  const screenNames = ["Splash", "Login", "RecoveryEmail", "RecoveryCode", "NewPassword", "Support", "Home", "Register", "Profile", "PinLogin", "PinRecovery", "Qr", "Receipt", "Reminders"];
+  const screenNames = ["Splash", "Login", "RecoveryEmail", "RecoveryCode", "NewPassword", "Support", "Home", "Register", "Profile", "PinLogin", "PinRecovery", "Qr", "Receipt", "Reminders", "Promos", "PermissionsIntro"];
   const screenMocks = Object.fromEntries(screenNames.map((name) => [
-    `../screens/${name}Screen`, () => React.createElement(name),
+    `../screens/${name}Screen`, (props) => React.createElement(name, props),
   ]));
   const { default: Navigator } = load("src/navigation/AppNavigator.js", {
     ...screenMocks, "../context/AuthContext": context, "../hooks/useReminderNavigation": () => {},
@@ -102,6 +105,7 @@ async function harness(initialUser = null, saved = new Map(), secureSaved = new 
   const screen = () => root.toJSON().children[0].type;
   return {
     get value() { return value; }, auth, calls, saved, screen, vault, secureSaved,
+    screenProps: () => root.toJSON().children[0].props,
     emit: async (user) => act(async () => emit(user)),
     fail: (code) => { failure = { code }; },
     appState: async (next) => act(async () => { appState.currentState = next; appStateListener(next); }),
@@ -112,6 +116,40 @@ async function harness(initialUser = null, saved = new Map(), secureSaved = new 
     close: async () => act(async () => root.unmount()),
   };
 }
+
+test("los permisos aparecen después del primer PIN correcto y se pueden omitir por cuenta", async () => {
+  const saved = new Map();
+  const secure = new Map();
+  let h = await harness(userA, saved, secure, false);
+  try {
+    await h.vault.savePin("A", "654321");
+    await h.vault.savePin("B", "123456");
+    await h.emit(userA);
+    assert.equal(h.screen(), "PinLogin");
+    await act(async () => h.value.unlockWithPin("111111"));
+    assert.equal(h.screen(), "PinLogin");
+    await act(async () => h.value.unlockWithPin("654321"));
+    assert.equal(h.screen(), "PermissionsIntro");
+    await h.appState("background");
+    await h.appState("active");
+    assert.equal(h.screen(), "PinLogin");
+    await act(async () => h.value.unlockWithPin("654321"));
+    assert.equal(h.screen(), "PermissionsIntro");
+    await act(async () => h.screenProps().onContinue());
+    assert.equal(h.screen(), "Home");
+    assert.equal(saved.get("permissions-intro/A"), true);
+  } finally { await h.close(); }
+
+  h = await harness(userA, saved, secure, false);
+  try {
+    await h.emit(userA);
+    await act(async () => h.value.unlockWithPin("654321"));
+    assert.equal(h.screen(), "Home");
+    await h.emit(userB);
+    await act(async () => h.value.unlockWithPin("123456"));
+    assert.equal(h.screen(), "PermissionsIntro");
+  } finally { await h.close(); }
+});
 
 test("espera a Firebase y bloquea Home, Perfil y PIN sin sesión", async () => {
   const h = await harness();
@@ -174,7 +212,7 @@ test("al volver de un permiso conserva Notificaciones después de desbloquear", 
 test("la app recupera la pantalla del permiso o de una interrupción del sistema", async () => {
   const saved = new Map();
   const secure = new Map();
-  for (const [route, screen] of [["QR", "Qr"], ["RECEIPT", "Receipt"], ["REMINDERS", "Reminders"], ["PROFILE", "Profile"]]) {
+  for (const [route, screen] of [["QR", "Qr"], ["RECEIPT", "Receipt"], ["REMINDERS", "Reminders"], ["PROFILE", "Profile"], ["PROMOS", "Promos"]]) {
     let h = await harness(userA, saved, secure);
     try {
       if (secure.size === 0) await h.vault.savePin("A", "654321");
@@ -209,7 +247,7 @@ test("el diálogo nativo conserva la pantalla mientras Android cambia a segundo 
     await h.vault.savePin("A", "654321");
     await h.emit(userA);
     await act(async () => h.value.unlockWithPin("654321"));
-    for (const [route, screen, granted] of [["REMINDERS", "Reminders", true], ["QR", "Qr", false]]) {
+    for (const [route, screen, granted] of [["REMINDERS", "Reminders", true], ["QR", "Qr", false], ["PROMOS", "Promos", true]]) {
       await act(async () => h.value.setCurrentScreen(route));
       let resolveNative;
       const nativeResult = new Promise((resolve) => { resolveNative = resolve; });

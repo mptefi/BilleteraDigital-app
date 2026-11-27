@@ -52,7 +52,7 @@ export default function QrScreen({ onBack, onOpenHistory }) {
     if (scanLocked.current) return;
     scanLocked.current = true;
     if (!parseDemoQr(data)) {
-      setError("QR inválido. Usa un QR de prueba Al Toque con un monto y una moneda admitidos.");
+      setError("QR inválido. Para simular un pago, escanea el QR de prueba de Al Toque (qr-valido.png).");
       return;
     }
     setScan(data);

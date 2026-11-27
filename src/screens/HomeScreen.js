@@ -276,13 +276,7 @@ export default function HomeScreen() {
 
           <TouchableOpacity
             style={styles.actionItem}
-            onPress={() =>
-              showInfoModal({
-                icon: "gift",
-                title: "Promos",
-                message: "Revisa tus promociones exclusivas.",
-              })
-            }
+            onPress={() => setCurrentScreen("PROMOS")}
           >
             <View style={styles.actionCircle}>
               <Image

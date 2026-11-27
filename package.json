@@ -14,6 +14,7 @@
     "expo-device": "~58.0.5",
     "expo-file-system": "~58.0.14",
     "expo-font": "~58.0.12",
+    "expo-location": "~58.0.23",
     "expo-notifications": "~58.1.9",
     "expo-secure-store": "~58.0.3",
     "expo-sensors": "~58.0.5",
@@ -21,7 +22,8 @@
     "firebase": "^12.19.0",
     "react": "19.3.0",
     "react-native": "0.88.1",
-    "react-native-safe-area-context": "~5.11.1"
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-webview": "14.0.1"
   },
   "scripts": {
     "test": "node --test --test-isolation=none tests/auth.test.cjs tests/apf3.test.cjs",

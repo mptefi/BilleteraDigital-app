@@ -45,6 +45,7 @@ test("QR REST rechaza rutas y métodos ajenos y devuelve un 500 genérico ante e
 test("cliente REST adjunta el token de Firebase y traduce fallos de la API", async () => {
   let failure;
   let request;
+  const attempts = [];
   let payment = { uid: "A", simulation: true, ...parseDemoQr(JSON.stringify(valid)) };
   const env = { EXPO_PUBLIC_ALTOQUE_API_URL: "http://localhost:5001/api/" };
   const auth = { currentUser: { uid: "A", getIdToken: async () => "id-token" } };
@@ -54,9 +55,11 @@ test("cliente REST adjunta el token de Firebase y traduce fallos de la API", asy
     "expo/internal/bundle-origin": { getBundleOrigin: () => "https://expo-tunnel.example.test" },
     axios: {
       isAxiosError: (error) => error === failure,
+      isCancel: (error) => error?.code === "ERR_CANCELED",
       post: async (...args) => {
         request = args;
-        if (failure) throw failure;
+        attempts.push(args[0]);
+        if (failure && (!failure.url || failure.url === args[0])) throw failure;
         return { data: payment };
       },
     },
@@ -71,16 +74,30 @@ test("cliente REST adjunta el token de Firebase y traduce fallos de la API", asy
   await api.validateQrWithSession(raw);
   assert.equal(request[0], "http://localhost:5001/api/qr/validate");
   env.EXPO_PUBLIC_ALTOQUE_API_URL = "";
-  env.EXPO_PUBLIC_ALTOQUE_METRO_API = "1";
   await api.validateQrWithSession(raw);
   assert.equal(request[0], "https://expo-tunnel.example.test/altoque-api/qr/validate");
   env.EXPO_PUBLIC_ALTOQUE_API_URL = "http://localhost:5001/api/";
+  for (const response of [undefined, { status: 404 }]) {
+    const url = "http://localhost:5001/api/qr/validate";
+    failure = { url, response };
+    attempts.length = 0;
+    await api.validateQrWithSession(raw);
+    assert.deepEqual(attempts, [url, "https://expo-tunnel.example.test/altoque-api/qr/validate"]);
+    assert.equal(request[2].headers.Authorization, "Bearer id-token");
+  }
+  attempts.length = 0;
+  failure = { code: "ERR_CANCELED" };
+  await assert.rejects(api.validateQrWithSession(raw), /API local/);
+  assert.deepEqual(attempts, ["http://localhost:5001/api/qr/validate"]);
+  failure = null;
   payment = { ...payment, amountCents: 100 };
   await assert.rejects(api.validateQrWithSession(raw), /no coinciden/);
 
-  for (const [status, message] of [[400, /rechazó/], [401, /sesión/], [404, /ruta/], [500, /API no pudo/], [null, /API local/]]) {
+  for (const [status, message] of [[400, /rechazó/], [401, /sesión/], [404, /ruta/], [500, /API no pudo/], [null, /conectarnos con Expo/]]) {
     failure = status ? { response: { status } } : {};
+    attempts.length = 0;
     await assert.rejects(api.validateQrWithSession(raw), message);
+    assert.equal(attempts.length, status && status !== 404 ? 1 : 2);
   }
   auth.currentUser = null;
   await assert.rejects(api.validateQrWithSession(raw), /Inicia sesión/);
@@ -155,10 +172,10 @@ test("Expo Go usa el canal predeterminado para activar, enviar y programar aviso
   assert.equal(Object.hasOwn(requests[1].trigger, "channelId"), false);
 });
 
-test("Expo Go solicita con Expo Notifications y permite reintentar tras un rechazo anterior", async () => {
+test("Expo Go distingue el rechazo inicial del bloqueo de Android y detecta el permiso desde Ajustes", async () => {
   let allowed = false;
-  let expoRequests = 0;
-  let nextPermission = { granted: false, canAskAgain: false, status: "denied" };
+  let nativeRequests = 0;
+  let result = "denied";
   const intents = [];
   const { readReminderPermission, requestReminderPermission, openNotificationSettings } = load("src/services/reminders.js", {
     "react-native": {
@@ -166,8 +183,13 @@ test("Expo Go solicita con Expo Notifications y permite reintentar tras un recha
       Linking: { sendIntent: async (...args) => { intents.push(args); }, openSettings: async () => assert.fail() },
       PermissionsAndroid: {
         PERMISSIONS: { POST_NOTIFICATIONS: "android.permission.POST_NOTIFICATIONS" },
+        RESULTS: { NEVER_ASK_AGAIN: "never_ask_again" },
         check: async () => allowed,
-        request: async () => assert.fail("La solicitud debe pasar por expo-notifications"),
+        request: async (permission) => {
+          assert.equal(permission, "android.permission.POST_NOTIFICATIONS");
+          nativeRequests++;
+          return result;
+        },
       },
     },
     expo: { isRunningInExpoGo: () => true },
@@ -177,28 +199,25 @@ test("Expo Go solicita con Expo Notifications y permite reintentar tras un recha
     "./notificationActivity": {},
     "expo-notifications": {
       setNotificationHandler() {},
-      getPermissionsAsync: async () => ({ granted: false, canAskAgain: false, status: "denied" }),
-      requestPermissionsAsync: async () => {
-        expoRequests++;
-        allowed = nextPermission.granted;
-        return nextPermission;
-      },
+      getPermissionsAsync: async () => assert.fail("Se debe consultar el permiso del anfitrión Android"),
+      requestPermissionsAsync: async () => assert.fail("Se debe distinguir el resultado del diálogo de Android"),
     },
   });
   assert.equal((await readReminderPermission()).canAskAgain, undefined);
-  assert.equal(expoRequests, 0);
+  assert.equal(nativeRequests, 0);
   assert.equal((await requestReminderPermission()).granted, false);
-  assert.equal(expoRequests, 1);
-  assert.equal((await readReminderPermission()).canAskAgain, undefined);
-  nextPermission = { granted: true, canAskAgain: true, status: "granted" };
-  assert.equal((await requestReminderPermission()).granted, true);
-  assert.equal((await readReminderPermission()).granted, true);
-  assert.equal((await requestReminderPermission()).granted, true);
-  assert.equal(expoRequests, 2);
-  assert.equal(intents.length, 0);
+  assert.equal((await readReminderPermission()).canAskAgain, true);
+  result = "never_ask_again";
+  assert.equal((await requestReminderPermission()).canAskAgain, false);
+  assert.equal((await requestReminderPermission()).canAskAgain, false);
+  assert.equal(nativeRequests, 2);
   await openNotificationSettings();
   assert.equal(intents[0][0], "android.settings.APP_NOTIFICATION_SETTINGS");
   assert.equal(intents[0][1][0].value, "host.exp.exponent");
+  allowed = true;
+  assert.equal((await readReminderPermission()).granted, true);
+  assert.equal((await requestReminderPermission()).granted, true);
+  assert.equal(nativeRequests, 2);
 });
 
 test("pantalla QR rechaza datos inválidos, evita lecturas duplicadas y confirma la simulación", async () => {
@@ -358,12 +377,11 @@ test("la bandeja muestra las cuatro categorías y reemplaza ejemplos con movimie
   assert.ok(activities.some((item) => item.category === "security" && item.example));
 });
 
-test("la bandeja y la promo esperan el permiso y el rechazo conserva Notificaciones", async () => {
+test("la bandeja y la promo esperan a que se active el permiso desde Ajustes", async () => {
   const saved = new Map();
   const timers = new Map();
   const sent = [];
   let devicePermission = { granted: false, status: "denied", canAskAgain: true };
-  let nextPermission = { granted: false, status: "undetermined" };
   let requests = 0;
   let wentBack = 0;
   let settingsOpened = 0;
@@ -383,7 +401,6 @@ test("la bandeja y la promo esperan el permiso y el rechazo conserva Notificacio
       getPermissionsAsync: async () => devicePermission,
       requestPermissionsAsync: async () => {
         requests++;
-        devicePermission = nextPermission;
         return devicePermission;
       },
     },
@@ -442,38 +459,21 @@ test("la bandeja y la promo esperan el permiso y el rechazo conserva Notificacio
   const open = () => act(async () => {
     root = create(React.createElement(RemindersScreen, { uid: "A", onBack: () => { wentBack++; } }));
   });
-  const permissionButton = () => root.root.findAllByType("Button").find((button) => button.props.label === "Permitir notificaciones");
-  const openPermissionModal = () => act(async () => permissionButton().props.onPress());
-  const confirmPermission = () => act(async () => root.root.findByType("Modal").props.onPrimary());
+  const openSettings = () => act(async () => root.root.findByType("Button").props.onPress());
   await open();
   assert.equal(root.root.findAllByType("Inbox").length, 0);
   assert.equal(timers.size, 0);
-  assert.equal(root.root.findByType("Status").props.title, "Recibe tus avisos");
-  assert.equal(root.root.findByType("Button").props.label, "Permitir notificaciones");
-  assert.equal(root.root.findAllByType("Status").length, 1);
-  assert.equal(root.root.findAllByType("Modal").length, 0);
-  await openPermissionModal();
-  assert.equal(root.root.findByType("Modal").props.primaryLabel, "Permitir");
-  assert.equal(requests, 0);
-  await act(async () => root.root.findByType("Modal").props.onSecondary());
+  assert.ok(root.root.findAllByType("Status").some((status) => status.props.title === "Recibe tus avisos"));
+  assert.equal(root.root.findByType("Button").props.label, "Abrir Ajustes");
+  await openSettings();
   assert.equal(root.root.findAllByType("Modal").length, 0);
   assert.equal(requests, 0);
-  await openPermissionModal();
-  await confirmPermission();
-  assert.equal(requests, 1);
-  assert.equal(root.root.findAllByType("Modal").length, 0);
   assert.equal(wentBack, 0);
-  assert.equal(root.root.findAllByType("Status").length, 1);
-  assert.equal(permissionButton().props.disabled, false);
-  assert.ok(root.root.findAllByType("Button").some((button) => button.props.label === "Abrir Ajustes"));
-  assert.equal(settingsOpened, 0);
-  assert.equal(root.root.findByType("Text").props.children, "Permiso de notificaciones no concedido.");
+  assert.equal(settingsOpened, 1);
   assert.equal(root.root.findAllByType("Inbox").length, 0);
   assert.equal(timers.size, 0);
-  nextPermission = { granted: true, status: "granted", canAskAgain: true };
-  await openPermissionModal();
-  await confirmPermission();
-  assert.equal(requests, 2);
+  devicePermission = { granted: true, status: "granted", canAskAgain: true };
+  await act(async () => onAppStateChange("active"));
   await act(async () => [...timers.values()][0]());
   assert.equal(root.root.findByType("Inbox").props.promoReceivedAt, saved.get("offers/A/bembos"));
   assert.equal(sent.length, 1);
@@ -487,13 +487,12 @@ test("la bandeja y la promo esperan el permiso y el rechazo conserva Notificacio
   await act(async () => disable.props.onPress());
   assert.equal(root.root.findAllByType("Inbox").length, 0);
   assert.equal(devicePermission.granted, true);
-  await openPermissionModal();
-  await confirmPermission();
-  assert.equal(requests, 2);
+  await openSettings();
+  assert.equal(requests, 0);
   assert.equal(root.root.findAllByType("Inbox").length, 1);
   await act(async () => root.unmount());
+  saved.set("notification/A", false);
   devicePermission = { granted: false, status: "denied", canAskAgain: false };
-  nextPermission = devicePermission;
   await open();
   assert.equal(root.root.findAllByType("Inbox").length, 0);
   const settingsButton = root.root.findByType("Button");
@@ -502,13 +501,56 @@ test("la bandeja y la promo esperan el permiso y el rechazo conserva Notificacio
   assert.equal(root.root.findAllByType("Pressable").length, 0);
   assert.equal(root.root.findAllByType("Text").length, 0);
   await act(async () => settingsButton.props.onPress());
-  assert.equal(settingsOpened, 1);
-  assert.equal(requests, 2);
+  assert.equal(settingsOpened, 3);
+  assert.equal(saved.get("notification/A"), true);
+  assert.equal(requests, 0);
   assert.equal(root.root.findAllByType("Modal").length, 0);
   assert.equal(root.root.findAllByType("Inbox").length, 0);
   devicePermission = { granted: true, status: "granted", canAskAgain: true };
   await act(async () => onAppStateChange("active"));
   assert.equal(root.root.findAllByType("Inbox").length, 1);
+  await act(async () => root.unmount());
+});
+
+test("la pantalla de permisos ofrece Ajustes desde el inicio y activa los avisos al volver", async () => {
+  const granted = { permission: { granted: true } };
+  let notificationAccess = { permission: { granted: false, canAskAgain: true }, denied: false };
+  let settingsOpened = 0;
+  let optedIn = false;
+  const readReminderPermission = () => {};
+  const { default: Intro } = load("src/screens/PermissionsIntroScreen.js", {
+    "react-native": { Linking: {}, StyleSheet: { create: (styles) => styles }, Text: "Text", View: "View" },
+    "expo-location": {},
+    "../components/CameraPanel": { useCameraAccess: () => granted },
+    "../components/FeaturePermission": "PermissionCard",
+    "../components/FeatureScreen": { __esModule: true, default: "Screen", FeatureButton: "Button", FeatureStatus: "Status", featureStyles: {} },
+    "../hooks/useFeaturePermission": (read) => read === readReminderPermission ? notificationAccess : granted,
+    "../theme/colors": { COLORS: {} },
+    "../services/reminders": {
+      remindersSupported: true, readReminderPermission,
+      readNotificationPreference: async () => false,
+      openNotificationSettings: async () => { settingsOpened++; },
+      setNotificationPreference: async (uid, value) => {
+        assert.equal(uid, "A");
+        optedIn = value;
+        return true;
+      },
+    },
+  });
+  let root;
+  const screen = () => React.createElement(Intro, { uid: "A" });
+  await act(async () => { root = create(screen()); });
+  const card = root.root.findByType("PermissionCard");
+  assert.equal(card.props.title, "Notificaciones");
+  assert.equal(root.root.findAllByType("Button").length, 0);
+  await act(async () => card.props.onOpenSettings());
+  assert.equal(settingsOpened, 1);
+  assert.equal(optedIn, true);
+  assert.equal(root.root.findByType("PermissionCard").props.title, "Notificaciones");
+  notificationAccess = granted;
+  await act(async () => root.update(screen()));
+  const notification = root.root.findAllByType("Status").find((status) => status.props.title === "Notificaciones");
+  assert.equal(notification.props.message, "Activado");
   await act(async () => root.unmount());
 });
 

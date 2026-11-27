@@ -33,7 +33,6 @@ function NotificationCenter({ uid, onOpenHistory }) {
   const [preferenceBusy, setPreferenceBusy] = useState(false);
   const [preferenceError, setPreferenceError] = useState("");
   const granted = access.permission?.granted;
-  const blocked = granted === false && access.permission.canAskAgain === false;
   const promoReceivedAt = useDemoPromo(uid, granted && enabled);
 
   useEffect(() => {
@@ -44,16 +43,15 @@ function NotificationCenter({ uid, onOpenHistory }) {
     return () => { mounted = false; };
   }, [uid]);
 
-  const changePreference = async (next) => {
+  const disableNotifications = async () => {
     setPreferenceBusy(true);
     setPreferenceError("");
     try {
-      if (next && !(await access.allow())) return;
-      if (!(await setNotificationPreference(uid, next))) throw new Error();
-      setEnabled(next);
-      if (!next) setToolsVisible(false);
+      if (!(await setNotificationPreference(uid, false))) throw new Error();
+      setEnabled(false);
+      setToolsVisible(false);
     } catch {
-      setPreferenceError(next ? "No pudimos activar tus avisos." : "No pudimos desactivar tus avisos.");
+      setPreferenceError("No pudimos desactivar tus avisos.");
     } finally {
       setPreferenceBusy(false);
     }
@@ -64,6 +62,11 @@ function NotificationCenter({ uid, onOpenHistory }) {
     try {
       await rememberPermissionScreen();
       await openNotificationSettings();
+      if (!(await setNotificationPreference(uid, true))) {
+        setPreferenceError("No pudimos guardar la preferencia de avisos.");
+        return;
+      }
+      setEnabled(true);
     } catch {
       setPreferenceError("No pudimos abrir Ajustes.");
     }
@@ -74,24 +77,15 @@ function NotificationCenter({ uid, onOpenHistory }) {
   }
 
   if (!granted || !enabled) {
-    const permissionMessage = !blocked && access.denied && "Permiso de notificaciones no concedido.";
-    const feedback = access.error || preferenceError || permissionMessage;
-    const canOfferSettingsWithRetry = access.denied && access.permission?.canAskAgain === undefined;
     return (
-      <>
-        <FeaturePermission
-          value={{ busy: access.busy || preferenceBusy, allow: () => changePreference(true) }}
-          icon="bell"
-          title="Recibe tus avisos"
-          reason="Entérate de los pagos, transferencias, promos y alertas de seguridad."
-          buttonLabel="Permitir notificaciones"
-          dialogTitle="Permite las notificaciones"
-          blockedMessage="El sistema requiere que habilites las notificaciones desde Ajustes."
-          onOpenSettings={blocked ? openSettings : undefined}
-        />
-        {!!feedback && <Text accessibilityLiveRegion="polite" style={styles.permissionNote}>{feedback}</Text>}
-        {canOfferSettingsWithRetry && <FeatureButton secondary label="Abrir Ajustes" onPress={openSettings} />}
-      </>
+      <FeaturePermission
+        value={{ busy: preferenceBusy, error: access.error || preferenceError }}
+        icon="bell"
+        title="Recibe tus avisos"
+        reason="Entérate de los pagos, transferencias, promos y alertas de seguridad."
+        blockedMessage="Habilita las notificaciones desde los Ajustes del dispositivo."
+        onOpenSettings={openSettings}
+      />
     );
   }
 
@@ -111,7 +105,7 @@ function NotificationCenter({ uid, onOpenHistory }) {
         </Pressable>
         {toolsVisible && <ReminderControls uid={uid} />}
         {toolsVisible && (
-          <FeatureButton secondary label="Desactivar avisos de Al Toque" disabled={preferenceBusy} onPress={() => changePreference(false)} />
+          <FeatureButton secondary label="Desactivar avisos de Al Toque" disabled={preferenceBusy} onPress={disableNotifications} />
         )}
         {!!preferenceError && <FeatureStatus icon="alert-circle" tone="error" message={preferenceError} />}
       </View>
@@ -231,7 +225,6 @@ function ReminderControls({ uid }) {
 }
 
 const styles = StyleSheet.create({
-  permissionNote: { color: COLORS.textSecondary, fontSize: 14, lineHeight: 20 },
   toolIcon: {
     width: 40, height: 40, borderRadius: 14, backgroundColor: "#FFF0DF",
     alignItems: "center", justifyContent: "center",

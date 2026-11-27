@@ -36,7 +36,7 @@ export function FeatureStatus({ icon = "info", tone = "info", title, message, lo
   );
 }
 
-export default function FeatureScreen({ title, onBack, children }) {
+export default function FeatureScreen({ title, onBack, children, footer }) {
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       onBack();
@@ -55,6 +55,7 @@ export default function FeatureScreen({ title, onBack, children }) {
         <Text accessibilityRole="header" style={styles.title}>{title}</Text>
       </View>
       <ScrollView contentContainerStyle={styles.content}>{children}</ScrollView>
+      {footer && <View style={styles.footer}>{footer}</View>}
     </SafeAreaView>
   );
 }
@@ -82,6 +83,7 @@ const styles = StyleSheet.create({
   back: { width: 48, height: 48, borderRadius: 16, backgroundColor: COLORS.primaryLight, alignItems: "center", justifyContent: "center" },
   title: { fontSize: 22, flex: 1, fontWeight: "700", color: COLORS.textPrimary },
   content: { width: "100%", maxWidth: 560, alignSelf: "center", padding: 20, paddingBottom: 28, gap: 14 },
+  footer: { width: "100%", maxWidth: 560, alignSelf: "center", paddingHorizontal: 20, paddingVertical: 10 },
   button: { minHeight: 52, backgroundColor: COLORS.primary, borderRadius: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, padding: 12 },
   buttonText: { flexShrink: 1, color: COLORS.textPrimary, fontWeight: "700", fontSize: 16, textAlign: "center" },
   secondary: { backgroundColor: COLORS.white, borderColor: COLORS.border, borderWidth: 1 },

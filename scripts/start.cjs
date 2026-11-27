@@ -16,7 +16,6 @@ try {
 const env = {
   ...process.env,
   EXPO_NO_DOTENV: "1",
-  EXPO_PUBLIC_ALTOQUE_METRO_API: "1",
 };
 const startArgs = process.argv.slice(2);
 if (!startArgs.includes("--go") && !startArgs.includes("--dev-client")) {
